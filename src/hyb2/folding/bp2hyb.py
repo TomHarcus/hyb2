@@ -7,8 +7,7 @@ trim_fraction (new, not in the legacy script; 0 = legacy behaviour): after mergi
 base pairs at either end of a duplex are dropped while their count is below
 trim_fraction x the duplex's best-supported pair. Merging joins any diagonally
 adjacent pairs regardless of support, so one weakly supported pair could extend a
-well-supported helix and, as a forced constraint, block a neighbouring helix (e.g.
-U2 G1097-U1145, 1 chimera, extending the 1088-1154 helix of ~7,000).
+well-supported helix and, as a forced constraint, block a neighbouring helix.
 Only ends are trimmed; weak pairs inside a helix are kept.
 
 """

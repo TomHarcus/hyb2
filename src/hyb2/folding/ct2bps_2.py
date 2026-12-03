@@ -8,7 +8,7 @@ coordinates back to those absolute coordinates
 
 Two deliberate departures from the legacy awk (pass legacy=True to reproduce it):
   * pairs formed within one arm (partner also in arm 1) are skipped. The awk mapped
-    them through the arm-2 offset, producing spurious pairs (~1% of pairs on U2).
+    them through the arm-2 offset, producing spurious pairs.
   * each pair is written as (lower, higher) coordinate. Chimeras are sequenced in
     both arm orders, so the awk reported the same base pair as "i j" or "j i" and the
     support for one pair was split between two keys downstream.

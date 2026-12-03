@@ -5,8 +5,6 @@ Changes from the legacy scripts (gk-dev):
     adapter=None skips trimming). Already-collapsed FASTA is not trimmed.
   * bowtie2 seed length and minimum score default to -L 10 / --score-min L,15,0 (legacy:
     -L 16 / L,18,0), and both can be set by the caller; extra bowtie2 arguments can be appended.
-    On the Brr2 CLASH data (Kudla et al. 2011) trimming + these settings recovered 97% of the
-    paper's U2 chimeras vs 58% with the legacy settings, mostly short (<= 20 nt) chimera arms.
     Provisional defaults: to be benchmarked on other datasets.
 
 """
