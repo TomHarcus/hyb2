@@ -13,6 +13,9 @@ Changes from the legacy script (legacy=True reproduces it exactly):
   * the drawing is rotated so that its longest axis (usually the main stem) is
     horizontal, with the 5' end on the left.
   * coordinate labels are drawn larger (NUMBER_FONT_SCALE x VARNA's default).
+  * the 100-nt A/U spacer of two-region folds (an artificial hairpin) is drawn as a
+    short loop of SPACER_DISPLAY unpaired bases (labelled "-"), so the two regions
+    appear joined by a small loop instead of a long fake stem.
 """
 
 import argparse
@@ -35,10 +38,12 @@ import os
 log = logging.getLogger(__name__)
 
 NUMBER_FONT_SCALE = 2.0
+SPACER_DISPLAY = 3      # bases drawn for the 100-nt spacer of two-region folds
 
 
 def plot_VARNA(in_file, score, VARNA=None, *, x_coord, y_coord, length, interactive,
-               legacy=False, horizontal=True, number_font_scale=NUMBER_FONT_SCALE):
+               legacy=False, horizontal=True, number_font_scale=NUMBER_FONT_SCALE,
+               spacer_display=SPACER_DISPLAY):
 
     quiet = is_quiet()
     out = dict(stdout=subprocess.DEVNULL if quiet else None, stderr=subprocess.DEVNULL if quiet else None)
@@ -101,6 +106,28 @@ def plot_VARNA(in_file, score, VARNA=None, *, x_coord, y_coord, length, interact
                  and coords[i - 1] is not None for i, p in enumerate(partner, 1)]
         if sum(inter) >= 4:
             axis = inter
+
+    # shrink the spacer to a short unpaired loop for display (scores and coords follow)
+    if y_coord is not None and spacer_display is not None:
+        keep = [i for i in range(1, n + 1) if coords[i - 1] is not None
+                or length < i <= length + spacer_display]
+        new_index = {old: new for new, old in enumerate(keep, 1)}
+        rows = []
+        for new, old in enumerate(keep, 1):
+            f = ct_lines[old].split()
+            p = int(f[4])
+            p = new_index.get(p, 0) if coords[old - 1] is not None and p and coords[p - 1] is not None else 0
+            base = f[1] if coords[old - 1] is not None else "N"
+            rows.append(f"{new:5d} {base} {new - 1:7d} {(new + 1) % (len(keep) + 1):4d} {p:4d} {new:4d}\n")
+        display_dir = tempfile.mkdtemp()
+        in_file = os.path.join(display_dir, os.path.basename(in_file))
+        with open(in_file, "w") as f:
+            f.write(f"{len(keep):5d} {' '.join(ct_lines[0].split()[1:])}\n")
+            f.writelines(rows)
+        coords = [coords[i - 1] for i in keep]
+        axis = [axis[i - 1] for i in keep]
+        scores = [scores[i - 1] if i - 1 < len(scores) else "0" for i in keep]
+        style[style.index("-colorMap") + 1] = ",".join(scores)
 
     def session(algorithm, path):
         """Lay out with VARNA, rotated so the long axis is horizontal, then set base numbers
