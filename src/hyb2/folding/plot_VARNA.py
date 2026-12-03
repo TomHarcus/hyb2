@@ -57,13 +57,8 @@ def plot_VARNA(in_file, score, VARNA=None, *, x_coord, y_coord, length, interact
 
     colorstyle = f"0.00:#FFFFFF,{sm*0.2:g}:#4747FF,{sm*0.55:g}:#1CFF47,{sm*0.65:g}:#FFFF47,{sm*0.9:g}:#FF4747,{sm}:#B64747"
 
-    relabelled = not legacy and x_coord is not None
-    ct_for_varna = _labelled_ct(in_file, ct_lines, x_coord, y_coord, length) if relabelled else in_file
-
-    base_cmd = [
-        "java", f"-Djava.io.tmpdir={tempfile.gettempdir()}", "-XX:+PerfDisableSharedMem",
-        "-jar", VARNA,
-        "-i", ct_for_varna,
+    java = ["java", f"-Djava.io.tmpdir={tempfile.gettempdir()}", "-XX:+PerfDisableSharedMem", "-jar", VARNA]
+    style = [
         "-bpStyle", "simple",
         "-colorMap", colorscores,
         "-colorMapMin", "0",
@@ -73,86 +68,95 @@ def plot_VARNA(in_file, score, VARNA=None, *, x_coord, y_coord, length, interact
         "-spaceBetweenBases", "0.6",
     ]
 
-    def layout_cmd(algorithm):
-        cmd = base_cmd + ["-algorithm", algorithm]
-        if horizontal and not legacy:
-            cmd += ["-rotation", f"{_horizontal_rotation(cmd, out):.2f}"]
-        return cmd
-
-    varna_cmd = layout_cmd("naview")
-
     VARNA_OUTPUT = in_file[:-3] + ".VARNA" if in_file.endswith(".ct") else in_file + ".VARNA"
-    subprocess.run(varna_cmd + ["-o", VARNA_OUTPUT], check=True, **out)
-    if not legacy:
-        _scale_number_font(VARNA_OUTPUT, number_font_scale)
+    svg = in_file[:-3] + ".svg" if in_file.endswith(".ct") else in_file + ".svg"
+    prefix = score.split("__")[0]
+
+    if legacy or x_coord is None:
+        varna_cmd = java + ["-i", in_file] + style + ["-algorithm", "naview"]
+        subprocess.run(varna_cmd + ["-o", VARNA_OUTPUT], check=True, **out)
+        if interactive:
+            # radiate: the only layout where dragging a base swings its whole stem
+            subprocess.run(java + ["-i", in_file] + style + ["-algorithm", "radiate"], **out)
+            log.info("Modify base numbers: svg_mod_coord -i <svg> -x start_coord -y 2nd_strand_coord(only if it exists) -l length_of_fragment")
+            return None
+        with spinner("rendering structure (VARNA) ") if quiet else contextlib.nullcontext():
+            if not quiet:
+                print("rendering structure (VARNA)")
+            subprocess.run(varna_cmd + ["-o", svg], check=True, **out)
+        result = svg_mod_coord(svg, x_coord, y_coord, length, prefix)
+        os.remove(svg)
+        return result
+
+    # Real coordinates: position i of the folded sequence -> gene coordinate (None = spacer)
+    n = int(ct_lines[0].split()[0])
+    coords = [_coordinate(i, x_coord, y_coord, length) for i in range(1, n + 1)]
+
+    # bases that set the horizontal axis: for a two-region fold, those paired between the
+    # two regions (the main stem); otherwise every base
+    axis = [c is not None for c in coords]
+    if y_coord is not None:
+        partner = [int(l.split()[4]) for l in ct_lines[1:n + 1]]
+        inter = [p > 0 and (i <= length) != (p <= length) and coords[p - 1] is not None
+                 and coords[i - 1] is not None for i, p in enumerate(partner, 1)]
+        if sum(inter) >= 4:
+            axis = inter
+
+    def session(algorithm, path):
+        """Lay out with VARNA, rotated so the long axis is horizontal, then set base numbers
+        to real coordinates (labels then fall on multiples of 10) and enlarge the numbers."""
+        cmd = java + ["-i", in_file] + style + ["-algorithm", algorithm]
+        rotation = []
+        if horizontal:
+            rotation = ["-rotation", f"{_horizontal_rotation(cmd, out, axis):.2f}"]
+        subprocess.run(cmd + rotation + ["-o", path], check=True, **out)
+        _relabel_session(path, coords, number_font_scale)
+        # VARNA lays a session out again whenever it opens it (with its default algorithm
+        # unless told otherwise) and drops the stored rotation; reopening with the same
+        # algorithm and rotation reproduces this layout, keeping base numbers and fonts
+        return path, ["-algorithm", algorithm] + rotation
+
+    _, layout = session("naview", VARNA_OUTPUT)
 
     if interactive:
-        if legacy:
-            # open the GUI in the radiate layout: only there does dragging a base swing its
-            # whole stem (in naview dragging moves single bases)
-            subprocess.run(base_cmd + ["-algorithm", "radiate"], **out)
-            log.info("Modify base numbers: svg_mod_coord -i <svg> -x start_coord -y 2nd_strand_coord(only if it exists) -l length_of_fragment")
-        else:
-            # a radiate session with the same labels / rotation / fonts, opened in the GUI
-            gui_session = VARNA_OUTPUT[:-len(".VARNA")] + ".radiate.VARNA"
-            subprocess.run(layout_cmd("radiate") + ["-o", gui_session], check=True, **out)
-            _scale_number_font(gui_session, number_font_scale)
-            subprocess.run(base_cmd[:base_cmd.index("-i")] + ["-i", gui_session], **out)
-            log.info(f"VARNA session files: {VARNA_OUTPUT} (naview), {gui_session} (radiate)")
-        if relabelled:
-            os.remove(ct_for_varna)
+        gui_session, gui_layout = session("radiate", VARNA_OUTPUT[:-len(".VARNA")] + ".radiate.VARNA")
+        log.info(f"VARNA session files: {VARNA_OUTPUT} (naview), {gui_session} (radiate)")
+        subprocess.run(java + ["-i", gui_session] + style + gui_layout, **out)
         return None
 
-    svg = in_file[:-3] + ".svg" if in_file.endswith(".ct") else in_file + ".svg"
     with spinner("rendering structure (VARNA) ") if quiet else contextlib.nullcontext():
         if not quiet:
             print("rendering structure (VARNA)")
-        subprocess.run(varna_cmd + ["-o", svg], check=True, **out)
+        subprocess.run(java + ["-i", VARNA_OUTPUT] + style + layout + ["-o", svg], check=True, **out)
 
-    prefix = score.split("__")[0]
-
-    if legacy or not relabelled:
-        result = svg_mod_coord(svg, x_coord, y_coord, length, prefix)
-    else:
-        result = svg_mod_coord(svg, x_coord, y_coord, length, prefix, relabel=False,
-                               number_font_scale=number_font_scale)
+    # the SVG export ignores the session's number font, so the numbers are enlarged here
+    result = svg_mod_coord(svg, x_coord, y_coord, length, prefix, relabel=False,
+                           number_font_scale=number_font_scale)
     os.remove(svg)
-    if relabelled:
-        os.remove(ct_for_varna)
-
     return result
 
 
-def _labelled_ct(in_file, ct_lines, x_coord, y_coord, length):
-    """Copy of the .ct with column 6 (VARNA's base label) set to real coordinates."""
-    n = int(ct_lines[0].split()[0])
-    lines = [ct_lines[0]]
-    for line in ct_lines[1:n + 1]:
-        c = line.split()
-        i = int(c[0])
-        if y_coord is None:
-            label = str(i + x_coord - 1)
-        elif i <= length:
-            label = str(i + x_coord - 1)
-        elif i <= length + 100:
-            label = "-"                         # spacer joining the two regions
-        else:
-            label = str(i + y_coord - length - 101)
-        lines.append(" ".join(c[:5] + [label]) + "\n")
-    path = in_file + ".labels.ct"
-    with open(path, "w") as f:
-        f.writelines(lines)
-    return path
+def _coordinate(i, x_coord, y_coord, length):
+    """Gene coordinate of position i (1-based) of the folded sequence; None in the
+    100-nt spacer that joins the two regions of a two-region fold."""
+    if y_coord is None or i <= length:
+        return i + x_coord - 1
+    if i <= length + 100:
+        return None
+    return i + y_coord - length - 101
 
 
-def _horizontal_rotation(cmd, out):
-    """Angle (degrees) for VARNA's -rotation that puts the layout's long axis horizontally,
-    with the first base on the left. Lays the structure out once to read base positions."""
+def _horizontal_rotation(cmd, out, use):
+    """Angle (degrees) for VARNA's -rotation that turns the long axis of the bases flagged
+    in `use` horizontal, 5' end on the left. The spacer of two-region folds is never used
+    (as a long A/U hairpin it would otherwise set the axis)."""
     with tempfile.TemporaryDirectory() as d:
-        session = os.path.join(d, "layout.varna")
-        subprocess.run(cmd + ["-o", session], check=True, **out)
-        text = open(session, encoding="latin-1").read()
+        path = os.path.join(d, "layout.varna")
+        subprocess.run(cmd + ["-o", path], check=True, **out)
+        text = open(path, encoding="latin-1").read()
     xy = [(float(a), float(b)) for a, b in re.findall(r'<p r="pos" x="([-\d.Ee]+)" y="([-\d.Ee]+)"', text)]
+    first = xy[0] if xy else None
+    xy = [p for p, u in zip(xy, use) if u]
     if len(xy) < 3:
         return 0.0
     mx = sum(p[0] for p in xy) / len(xy)
@@ -161,22 +165,28 @@ def _horizontal_rotation(cmd, out):
     syy = sum((p[1] - my) ** 2 for p in xy)
     sxy = sum((p[0] - mx) * (p[1] - my) for p in xy)
     theta = 0.5 * math.atan2(2 * sxy, sxx - syy)      # direction of the principal axis
-    # first base should end up left of centre after rotating by -theta
-    x0 = math.cos(-theta) * (xy[0][0] - mx) - math.sin(-theta) * (xy[0][1] - my)
-    angle = -math.degrees(theta)
-    if x0 > 0:
-        angle += 180
+    x0 = math.cos(-theta) * (first[0] - mx) - math.sin(-theta) * (first[1] - my)
+    angle = -math.degrees(theta) + (180 if x0 > 0 else 0)
     return (angle + 180) % 360 - 180
 
 
-def _scale_number_font(session_file, scale):
-    """Enlarge the base-number font stored in a VARNA session file."""
-    if scale == 1:
-        return
-    text = open(session_file, encoding="latin-1").read()
-    text = re.sub(r'(<font role="numbersfont"[^>]*size=")([\d.]+)(")',
-                  lambda m: f"{m.group(1)}{float(m.group(2)) * scale:.1f}{m.group(3)}", text)
-    open(session_file, "w", encoding="latin-1").write(text)
+def _relabel_session(path, coords, number_font_scale):
+    """Set each base's number and label to its real coordinate in a VARNA session file
+    (spacer bases: number -1, label "-") and enlarge the base-number font."""
+    text = open(path, encoding="latin-1").read()
+
+    def nt(m):
+        c = coords[int(m.group(2))]
+        num, label = (-1, "-") if c is None else (c, str(c))
+        tag = re.sub(r'\bnum="[^"]*"', f'num="{num}"', m.group(0))
+        return re.sub(r'\blabel="[^"]*"', f'label="{label}"', tag)
+
+    text = re.sub(r'(<nt index=")(\d+)("[^>]*>)', nt, text)
+    if number_font_scale != 1:
+        text = re.sub(r'(<font role="numbersfont"[^>]*size=")([\d.]+)(")',
+                      lambda m: f"{m.group(1)}{float(m.group(2)) * number_font_scale:.1f}{m.group(3)}", text)
+    open(path, "w", encoding="latin-1").write(text)
+
 
 from hyb2.tools.config import str2bool
 
