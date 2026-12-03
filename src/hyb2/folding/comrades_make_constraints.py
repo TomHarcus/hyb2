@@ -71,7 +71,8 @@ def run(in_hyb, ref_fasta, begin, end, *, num_constraints=75, fold="vienna",
                 o2.write(bit2_rec)
 
         with spinner("building support matrix "):
-            if fold in ("vienna", "cplfold"):
+            # mfold folds single strands only, so the chimera arms are cofolded with RNAcofold
+            if fold in ("vienna", "cplfold", "mfold"):
                 _fold_vienna(bit1, bit2, ct, vienna_bin)
 
             elif fold == "unafold":
