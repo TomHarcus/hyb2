@@ -25,7 +25,9 @@ def _add_viewbox(svg_text, margin=25):
     return re.sub(r'(<svg\b(?![^>]*\bviewBox=)[^>]*)>',
                   lambda mm: mm.group(1) + ' ' + vb + '>\n' + bg, svg_text, count=1)
 
-def svg_mod_coord(in_file, x_coord, y_coord, length, prefix):
+def svg_mod_coord(in_file, x_coord, y_coord, length, prefix, relabel=True, number_font_scale=1.0):
+    """relabel=False keeps the numbers VARNA drew (already real coordinates when the .ct
+    carries them, see plot_VARNA); number_font_scale enlarges the coordinate labels."""
 
     X = x_coord - 1
 
@@ -44,7 +46,13 @@ def svg_mod_coord(in_file, x_coord, y_coord, length, prefix):
     for line in lines:
         fields = line.split()
 
-        if is_position_number(fields):
+        if not relabel and is_position_number(fields):
+            if number_font_scale != 1:
+                line = re.sub(r'font-size="([\d.]+)"',
+                              lambda m: f'font-size="{float(m.group(1)) * number_font_scale:g}"', line)
+            result.append(line.rstrip("\n"))
+
+        elif is_position_number(fields):
             b2 = int(extract_number(fields[9]))
 
             if y_coord is None:

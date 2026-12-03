@@ -31,7 +31,7 @@ def test_plot_VARNA_headless_matches_golden(folding_fixtures_dir, varna_jar, tmp
     monkeypatch.chdir(tmp_path)
     out = plot_VARNA(
         "frag.ct", "s__frag.VARNA_scores.txt", varna_jar,
-        x_coord=100, y_coord=None, length=150, interactive=False,
+        x_coord=100, y_coord=None, length=150, interactive=False, legacy=True,
     )
 
     produced = (tmp_path / out).read_text()
