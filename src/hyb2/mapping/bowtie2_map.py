@@ -61,7 +61,9 @@ def bowtie2_map(in_file, db, out, reproducible=False, adapter=MAPPING_DEFAULTS["
         else:
             reads = f"{out}_comp.fasta"
             with opener(in_file, "rt") as fin, open(reads, "w") as fout:
-                fout.writelines(make_comp_fasta(fasta_to_tab_lines(fin)))
+                # tabs in read names would be read as the sequence column when collapsing
+                names_untabbed = (l.replace("\t", " ") if l.startswith(">") else l for l in fin)
+                fout.writelines(make_comp_fasta(fasta_to_tab_lines(names_untabbed)))
 
         _bowtie2(db, out, reads, reproducible=reproducible, **bt2)
 

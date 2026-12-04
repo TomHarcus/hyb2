@@ -13,7 +13,10 @@ def solexa_to_fasta_lines(lines):
         line = line.rstrip("\n")
         if line.startswith("@"):
             seq = next(it).rstrip("\n")
-            yield ">@" + line[1:]
+            # read names are kept whole, but tabs become spaces: some instruments
+            # (e.g. Nanopore basecallers) add tab-separated tags to the name, and the
+            # collapsing step splits records on tabs
+            yield ">@" + line[1:].replace("\t", " ")
             yield seq
             next(it, None)
             next(it, None)
