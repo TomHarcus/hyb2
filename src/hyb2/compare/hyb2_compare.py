@@ -15,7 +15,10 @@ def print_help():
     print("output3.hyb\tOutput3.GENE.contact.txt\tcondition_two")
     print("output4.hyb\tOutput4.GENE.contact.txt\tcondition_two")
     print("You can prepare however many rows you like (at least 2 for each condition). The third column names the condition;")
-    print("any two names work. log2FoldChange is the first-listed condition relative to the second.\n")
+    print("any two names work. log2FoldChange is the first-listed condition relative to the second.")
+    print("Optional 4th column: reads mapped to the focal RNA in each dataset (all rows or none), used to normalise.")
+    print("Without it, hyb2 counts reads mapped to the RNA in <name>.sam next to each <name>.hyb, or, if any SAM")
+    print("file is missing, chimeras with an arm on the RNA in the .hyb files.\n")
 
     print("\t --verbose (-V) add if you want verbose mode on")
     print("\t --config input args in one yaml file")
@@ -42,10 +45,51 @@ from pathlib import Path
 from hyb2.compare.make_hybrid_annotation_table import make_hybrid_annotation_table
 from hyb2.compare.DESeq_interaction_split_select import split_select
 from hyb2.compare.similarity import similarity_contact
+from hyb2.compare.library_size import library_sizes
 from hyb2.tools.logsetup import is_quiet
 from hyb2.tools import ui
 
 import logging
+
+
+log = logging.getLogger(__name__)
+
+
+def _read_input_table(path):
+    """Rows (hyb, contact, condition) and, if every row has a 4th column, the library
+    sizes given there (reads for the focal RNA); otherwise None."""
+    rows, sizes = [], []
+    for n, line in enumerate(open(path), 1):
+        f = line.split()
+        if not f:
+            continue
+        if len(f) not in (3, 4):
+            raise ValueError(f"{path} line {n}: expected 3 or 4 columns (hyb, contact, condition[, library size]), found {len(f)}")
+        rows.append(tuple(f[:3]))
+        sizes.append(f[3] if len(f) == 4 else None)
+    if all(s is None for s in sizes):
+        return rows, None
+    if any(s is None for s in sizes):
+        raise ValueError(f"{path}: library size (4th column) given for some datasets but not all")
+    try:
+        values = [int(float(s)) for s in sizes]
+    except ValueError:
+        raise ValueError(f"{path}: 4th column must be a number of reads")
+    if any(v <= 0 for v in values):
+        raise ValueError(f"{path}: library sizes must be positive")
+    return rows, values
+
+
+def _gene_from_names(rows):
+    """Focal RNA from file names, <name>.hyb -> <name>.<GENE>.contact.txt (when -a is not given)."""
+    genes = set()
+    for hyb, contact, cond in rows:
+        stem = hyb[:-4] if hyb.endswith(".hyb") else hyb
+        if contact.startswith(stem + ".") and contact.endswith(".contact.txt"):
+            genes.add(contact[len(stem) + 1:-len(".contact.txt")])
+    if len(genes) != 1:
+        raise ValueError("cannot tell the focal RNA from the file names: give it with -a/--gene-id")
+    return genes.pop()
 
 
 def _num(s):
@@ -57,7 +101,7 @@ def hyb2_compare(input_table, out, min_reads, interaction_range, LIMIT, GENE, FA
 
     quiet = is_quiet()
 
-    rows = [tuple(l.split()) for l in open(input_table) if l.strip()] 
+    rows, given_sizes = _read_input_table(input_table)
 
     for x, y, z in rows:
         
@@ -92,7 +136,20 @@ def hyb2_compare(input_table, out, min_reads, interaction_range, LIMIT, GENE, FA
     Path(f"{out}_names.table").write_text(names_table)
 
     value = [contact.replace(".contact.txt", "") for (hyb, contact, cond) in rows]
-    _differential_map(out, min_reads, interaction_range, LIMIT, value)
+
+    # normalise each dataset by its reads for the focal RNA (see library_size)
+    gene = GENE or _gene_from_names(rows)
+    if given_sizes:
+        sizes, source = given_sizes, "library sizes from the input table (4th column)"
+    else:
+        sizes, source = library_sizes([hyb for (hyb, contact, cond) in rows], gene)
+    log.info(f"normalising by {source}: " + ", ".join(f"{n}={s}" for n, s in zip(value, sizes)))
+    Path(f"{out}_libsizes.table").write_text(
+        "".join(f"{n.replace('-', '_')}\t{s}\n" for n, s in zip(value, sizes)))
+
+    conditions = list(dict.fromkeys(cond for (hyb, contact, cond) in rows))
+    _differential_map(out, min_reads, interaction_range, LIMIT, value,
+                      libsizes=f"{out}_libsizes.table", conditions=conditions)
 
     # similarity map -- independent of the differential/enrichment outputs, so it runs
     # after _differential_map (functionally-equivalent reorder from the legacy interleave).
@@ -129,7 +186,7 @@ def hyb2_compare(input_table, out, min_reads, interaction_range, LIMIT, GENE, FA
     print("Comparison Completed")
 
 
-def _differential_map(out, min_reads, interaction_range, LIMIT, value):
+def _differential_map(out, min_reads, interaction_range, LIMIT, value, libsizes=None, conditions=None):
     """The DESeq differential pipeline shared by hyb2_compare and plot_differential_map:
     DESeq_run.R -> reformat -> significance filter -> padj heatmap ->
     differential_coverage_map.R -> split_select -> enrichment -> top-10 zoom. Assumes
@@ -145,7 +202,7 @@ def _differential_map(out, min_reads, interaction_range, LIMIT, value):
             print("generating deseq tables")
         subprocess.run(["Rscript", config.rscript("DESeq_run.R"),
                         f"{out}.table.txt", f"{out}_names.table",
-                        str(min_reads)],
+                        str(min_reads)] + ([libsizes] if libsizes else []),
                         stderr=subprocess.DEVNULL if quiet else None,
                         check=True)
 
@@ -191,11 +248,27 @@ def _differential_map(out, min_reads, interaction_range, LIMIT, value):
     tail = ["x\ty\tlogpadj\tlog2FoldChange\tpadj"] + tail
     Path(f"DESeq_{out}_significant.padj_heatmap.txt").write_text("\n".join(tail) + "\n")
 
+    # map of every tested cell, coloured by significance (as in published COMRADES
+    # differential maps); the significant cells above still define the interactions
+    all_cells = ["x\ty\tlogpadj\tlog2FoldChange\tpadj"]
+    for line in open(f"DESeq_{out}.txx").read().splitlines()[1:]:
+        c = line.replace('"', "").split()
+        if len(c) < 7 or c[6] == "NA" or c[2] == "NA" or "_" not in c[0]:
+            continue
+        x, y = c[0].split("_", 1)
+        if not (x.isdigit() and y.isdigit()):
+            continue
+        fc, padj = float(c[2]), max(float(c[6]), 1e-300)
+        signed = -math.log10(padj) if fc > 0 else math.log10(padj)
+        all_cells.append(f"{x}\t{y}\t{signed:.6g}\t{c[2]}\t{c[6]}")
+    Path(f"DESeq_{out}.padj_map.txt").write_text("\n".join(all_cells) + "\n")
+
+    cond1, cond2 = (conditions + ["condition 1", "condition 2"])[:2] if conditions else ("condition 1", "condition 2")
     with ui.spinner("generating differential coverage map ") if quiet else contextlib.nullcontext():
         if not quiet:
-            print("generating differential converage map")
+            print("generating differential coverage map")
         subprocess.run(["Rscript", config.rscript("differential_coverage_map.R"),
-                        f"DESeq_{out}_significant.padj_heatmap.txt", out],
+                        f"DESeq_{out}.padj_map.txt", f"DESeq_{out}.pdf", cond1, cond2],
                         stderr=subprocess.DEVNULL if quiet else None,
                         check=True)
 

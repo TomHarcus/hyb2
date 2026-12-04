@@ -5,6 +5,10 @@ args <- commandArgs(trailingOnly = TRUE)
 TABLE <- as.character(args[1])
 NAMES <- as.character(args[2])
 MIN <- as.numeric(args[3])
+# optional: tab-separated "sample<TAB>library size" (reads for the focal RNA); when given,
+# these set the size factors instead of DESeq2's median-of-ratios over contact cells
+SIZES <- if (length(args) >= 4) as.character(args[4]) else NA
+ALPHA <- 0.05   # significance level; also the cut-off hyb2 uses for significant cells
 
 #read files
 countData <- read.table( TABLE, header=TRUE, sep="\t", na.strings="NA", dec=".", strip.white=TRUE, comment.char="", row.names=1 )
@@ -31,6 +35,12 @@ all(rownames(colData) %in% colnames(countData2))
 all(rownames(colData) == colnames(countData2))
 dds <- DESeqDataSetFromMatrix(countData = round(countData2), colData = colData, design = ~ conditions)
 dds <- dds[ rowSums(counts(dds)) > MIN, ]
+if (!is.na(SIZES)) {
+  lib <- read.table(SIZES, header=FALSE, sep="\t", row.names=1, comment.char="")
+  lib <- as.numeric(lib[colnames(dds), 1])
+  if (any(is.na(lib)) || any(lib <= 0)) stop("library sizes missing or zero for some samples")
+  sizeFactors(dds) <- lib / exp(mean(log(lib)))
+}
 dds<-DESeq(dds)
 # Read the condition names from the input table rather than hardcoding
 # 'condition_one'/'condition_two' -- the user chooses what to call them.
@@ -41,5 +51,8 @@ if (length(conds) != 2) {
   stop(sprintf("DESeq comparison needs exactly 2 conditions, found %d: %s",
                length(conds), paste(conds, collapse=", ")))
 }
-res<-results(dds, contrast=c("conditions", conds[1], conds[2]), alpha=0.01)
+# alpha must match the significance cut-off: DESeq2's independent filtering removes
+# low-count cells so as to maximise discoveries at this alpha (the legacy 0.01 with a
+# 0.05 cut-off disabled the filtering whenever nothing passed 0.01)
+res<-results(dds, contrast=c("conditions", conds[1], conds[2]), alpha=ALPHA)
 write.table(file=paste0("DESeq_",(gsub(pattern="\\.table.txt$","",TABLE)),".txx"), res[order(res$padj),], sep="\t")

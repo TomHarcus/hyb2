@@ -49,7 +49,9 @@ def plot_differential_map(a1, a2, a3, a4, b1, b2, b3, b4, minimum=2, range=100, 
     # (heatmap, out); the legacy plot_differential_map passed (heatmap, A1, B1). Same
     # deviation carried by hyb2_compare - parameterize the helper's trailing args if
     # byte-parity with the legacy R call matters.
-    _differential_map(out, minimum, range, limit, names)
+    # no .hyb/.sam files here, so DESeq2's own size factors are used (hyb2 compare
+    # normalises by reads mapped to the focal RNA instead)
+    _differential_map(out, minimum, range, limit, names, conditions=["condition_one", "condition_two"])
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
-library(dplyr)
+# only ggplot2 and data.table: the datasets are drawn side by side with facet_wrap
+# (dplyr was loaded but unused; gridExtra was used only to arrange the panels)
 library(ggplot2)
-library(gridExtra)
 library(data.table)
 
 # Input command line arguments
@@ -46,26 +46,24 @@ all_data <- do.call(rbind.data.frame, data)
 all_data <- na.omit(all_data)  # Remove NAs if any
 quant <- quantile(all_data$count, probs = LIMIT)
 
-# Loop through datasets and plot contact density map
-cdm <- list()
-for (i in unique(all_data$ID)) {
-  cdm[[i]] <- ggplot(all_data[all_data$ID == i, ], aes(x, y)) +
-    geom_tile(aes(fill = pmin(count, quant)), show.legend = TRUE, na.rm=TRUE) +
-    scale_fill_gradient(name = "chimeras", na.value = "#ffffff", low = "#ffffff", high = "#000000", limits = c(0, ceiling(quant))) +
-    theme_bw() + theme(aspect.ratio = 1) +
-    labs(title = i, x = "3'-5' chimera (nt)", y = "5'-3' chimera (nt)") +
-    scale_x_continuous(expand = c(0, 0), limits = c(x1, x2), breaks = c(x1 + 25, x2 - 45), labels = c(x1, x2)) +
-    scale_y_continuous(expand = c(0, 0), limits = c(y1, y2), breaks = c(y1 + 25, y2 - 45), labels = c(y1, y2)) +
-    theme_void() +
-    theme(axis.text = element_text(size = 7)) +
-    theme(panel.background = element_rect(colour = "black", size = 0.5)) +
-    theme(plot.title = element_text(size = 8))
-}
+# One panel per dataset, side by side, sharing the colour scale (upper limit = quantile LIMIT)
+all_data$ID <- factor(all_data$ID, levels = unique(all_data$ID))
+n_panels <- length(levels(all_data$ID))
+com <- ggplot(all_data, aes(x, y)) +
+  geom_tile(aes(fill = pmin(count, quant)), show.legend = TRUE, na.rm=TRUE) +
+  facet_wrap(~ID, nrow = 1) +
+  scale_fill_gradient(name = "chimeras", na.value = "#ffffff", low = "#ffffff", high = "#000000", limits = c(0, ceiling(quant))) +
+  theme_bw() + theme(aspect.ratio = 1) +
+  labs(x = "3'-5' chimera (nt)", y = "5'-3' chimera (nt)") +
+  scale_x_continuous(expand = c(0, 0), limits = c(x1, x2), breaks = c(x1 + 25, x2 - 45), labels = c(x1, x2)) +
+  scale_y_continuous(expand = c(0, 0), limits = c(y1, y2), breaks = c(y1 + 25, y2 - 45), labels = c(y1, y2)) +
+  theme(panel.grid = element_blank(), axis.title = element_blank()) +
+  theme(axis.text = element_text(size = 7)) +
+  theme(panel.border = element_rect(colour = "black", fill = NA, linewidth = 0.5)) +
+  theme(strip.background = element_blank(), strip.text = element_text(size = 8))
 
-# Combine plots and save
-com <- do.call("grid.arrange", c(cdm, nrow = 1))
 # Readable filename: the x- and y-coordinate ranges of the zoomed region, with
 # separators (was paste0(x1,x2,y1,y2) -> a cryptic run-together like 1260-70230).
 ggsave(filename = paste0("contact_zoom_x", x1, "-", x2, "_y", y1, "-", y2, ".pdf"),
-       plot = com, units = "cm", height = 8, width = (length(cdm) * 8))
+       plot = com, units = "cm", height = 8, width = (n_panels * 8))
 
