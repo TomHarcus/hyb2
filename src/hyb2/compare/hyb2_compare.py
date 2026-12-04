@@ -14,7 +14,8 @@ def print_help():
     print("output2.hyb\tOutput2.GENE.contact.txt\tcondition_one")
     print("output3.hyb\tOutput3.GENE.contact.txt\tcondition_two")
     print("output4.hyb\tOutput4.GENE.contact.txt\tcondition_two")
-    print("You can prepare however many rows you like (at least 2 for each condition), categorized by condition_one and condition_two\n")
+    print("You can prepare however many rows you like (at least 2 for each condition). The third column names the condition;")
+    print("any two names work. log2FoldChange is the first-listed condition relative to the second.\n")
 
     print("\t --verbose (-V) add if you want verbose mode on")
     print("\t --config input args in one yaml file")
@@ -111,8 +112,13 @@ def hyb2_compare(input_table, out, min_reads, interaction_range, LIMIT, GENE, FA
         subprocess.run(["Rscript", config.rscript("similarity_heatmap.R"),
                         f"{out}.contact.txt", str(LIMIT)], stderr=subprocess.DEVNULL if quiet else None, check=True)
 
-    condition_one_files = [hyb for (hyb, contact, cond) in rows if cond == "condition_one"]
-    condition_two_files = [hyb for (hyb, contact, cond) in rows if cond == "condition_two"]
+    # the two conditions in order of first appearance, as DESeq_run.R reads them: positive
+    # log2FoldChange ("pos") = enriched in the first, "neg" = enriched in the second.
+    # The legacy script required the literal names condition_one / condition_two here, so
+    # with any other names nothing was folded.
+    conditions = list(dict.fromkeys(cond for (hyb, contact, cond) in rows))
+    condition_one_files = [hyb for (hyb, contact, cond) in rows if cond == conditions[0]]
+    condition_two_files = [hyb for (hyb, contact, cond) in rows if len(conditions) > 1 and cond == conditions[1]]
 
     if FOLDING:
         _fold_enriched(condition_one_files, "pos", out, interaction_range, GENE, FASTA, VARNA)
