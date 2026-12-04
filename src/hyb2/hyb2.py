@@ -23,8 +23,9 @@ def print_help():
     print("\t--y-start (-y) start coordinate of 2nd strand/gene for zoomed-in contact and folding")
     print("\t--length (-l) length of fragments for zoomed-in contact and folding")
     print("\t--varna-jar (-j) directory of VARNAcmd.jar (default set when installing hyb2)")
-    print("\t--calc-energy (-e) calculate folding energy: true to calculate, false to skip and save on runtime (default=false)")
-    print("\t--fold-backend (-r) folding algorithm: 'cplfold' for CPLfold, 'vienna' or '1' for ViennaRNA, 'mfold' for mfold 3.6, 'unafold' or '0' for hybrid-ss-min (OligoArrayAux build ignores forced pairs; use mfold) (default='cplfold')")
+    print("\t--arm-fold how each chimera's two arms are paired to count supported base pairs: 'duplex' (RNAduplex) or 'cofold' (RNAcofold) (default='duplex')")
+    print("\t--calc-energy (-e) writes each chimera's interaction energy (RNAduplex dG) to column 3 (a .hyb input is copied to <name>_dg.hyb) and saves the whole-RNA chimera support used to scale CPLfold's bonus (default=false)")
+    print("\t--fold-backend (-r) folding algorithm: 'cplfold' for CPLfold (default), 'vienna' or '1' for ViennaRNA RNAfold, 'mfold' for mfold 3.6")
     print("\t--interactive (-0) interactive mode for VARNA pop-up: false to disable, true to activate (default=false)")
     print("\t--reproducible deterministic run-to-run output (adds bowtie2 --reorder)")
     print("\t--adapter 3' adapter trimmed with cutadapt before mapping; 'none' to skip (default=TGGAATTCTCGGGTGCCAAGG)")
@@ -37,9 +38,9 @@ def print_help():
     # folding parameters
     print("")
     print("Optional configs for cplfold")
-    print("\t--alpha cplfold bonus weight (default=0.5)")
+    print("\t--alpha cplfold bonus weight (default: 1 for sat, 0.5 for log, 0.03 for raw)")
     print("\t--beta cplfold bonus weight (default=0.0)")
-    print("\t--normalize cplfold bonus normalization either 'raw' or 'log' (default='log')")
+    print("\t--normalize cplfold chimera bonus: 'sat' = 3.6*count/(count+q) kcal/mol, q from the whole RNA; 'sat:Q' sets q; 'log' = log(count+1); 'raw' = count (default='sat')")
     print("\t--beam-size cplfold beam size (default=200)")
     print("\t--energy-delta cplfold energy delta (default=5.0)")
     print("\t--max-phase1 cplfold max phase 1 (default=10)")
@@ -79,16 +80,16 @@ def print_help():
     print("\t--y-start (-y) start coordinate of 2nd strand/gene for folding")
     print("\t--length (-l) length of fragment")
     print("\t--varna-jar (-j) directory of VARNAcmd.jar (default set when installing hyb2)")
-    print("\t--fold-backend (-r) folding algorithm: 'cplfold' for CPLfold, 'vienna' or '1' for ViennaRNA, 'mfold' for mfold 3.6, 'unafold' or '0' for hybrid-ss-min (OligoArrayAux build ignores forced pairs; use mfold) (default='cplfold')")
+    print("\t--fold-backend (-r) folding algorithm: 'cplfold' for CPLfold (default), 'vienna' or '1' for ViennaRNA RNAfold, 'mfold' for mfold 3.6")
     print("\t--interactive (-0) interactive mode for VARNA pop-up: false to disable, true to activate (default=false)")
     print("\t--support-matrix reuse a pre-built support matrix instead of rebuilding it (the .basepair_scores.txt file)")
 
     # folding parameters
     print("")
     print("Optional configs for cplfold")
-    print("\t--alpha cplfold bonus weight (default=0.5)")
+    print("\t--alpha cplfold bonus weight (default: 1 for sat, 0.5 for log, 0.03 for raw)")
     print("\t--beta cplfold bonus weight (default=0.0)")
-    print("\t--normalize cplfold bonus normalization either 'raw' or 'log' (default='log')")
+    print("\t--normalize cplfold chimera bonus: 'sat' = 3.6*count/(count+q) kcal/mol, q from the whole RNA; 'sat:Q' sets q; 'log' = log(count+1); 'raw' = count (default='sat')")
     print("\t--beam-size cplfold beam size (default=200)")
     print("\t--energy-delta cplfold energy delta (default=5.0)")
     print("\t--max-phase1 cplfold max phase 1 (default=10)")
@@ -164,7 +165,7 @@ def run(in_file, db, out, *, hmax, blast_threshold, max_overlap,
         energy_model=CPL_DEFAULTS["energy_model"], support=CPL_DEFAULTS["support"],
         adapter=MAPPING_DEFAULTS["adapter"], min_length=MAPPING_DEFAULTS["min_length"],
         seed_length=MAPPING_DEFAULTS["seed_length"], score_min=MAPPING_DEFAULTS["score_min"],
-        bowtie2_args=None):
+        bowtie2_args=None, calc_energy=False, arm_fold="duplex"):
 
     ensure_offtmp_tmpdir()
     
@@ -227,6 +228,22 @@ def run(in_file, db, out, *, hmax, blast_threshold, max_overlap,
         log.info("Hyb file generated")
 
 
+    if calc_energy:
+        # fold every chimera once: dG into column 3, plus the whole-RNA chimera support
+        # that scales CPLfold's bonus for the gene(s) about to be folded
+        from hyb2.folding.chimera_energy import add_energy
+        steps.start("Chimera folding energy (this can take a while)")
+        energy_hyb = hyb_path if ext[-1] != "hyb" else hyb_path[:-4] + "_dg.hyb"
+        genes = []
+        if gene_1:
+            genes.append((gene_1, None))
+            if gene_2 and gene_2 != gene_1:
+                genes.append((gene_1, gene_2))
+        add_energy(hyb_path, db, energy_hyb, genes, arm_fold=arm_fold)
+        if energy_hyb != hyb_path:
+            log.info(f"chimeras with folding energy written to {energy_hyb}")
+        hyb_path = energy_hyb
+
     """
     Step 2:
     Plot contact density map of selected genes
@@ -288,7 +305,7 @@ def run(in_file, db, out, *, hmax, blast_threshold, max_overlap,
               VARNA=varna, interactive=interactive, FOLD=fold, support_matrix=support_matrix,
               alpha=alpha, beta=beta, normalize=normalize, beam_size=beam_size,
               energy_delta=energy_delta, max_phase1=max_phase1,
-              max_phase2=max_phase2, allow_pseudoknot=allow_pseudoknot, energy_model=energy_model, support=support)
+              max_phase2=max_phase2, allow_pseudoknot=allow_pseudoknot, energy_model=energy_model, support=support, arm_fold=arm_fold)
 
     elif x_coord and length and not gene_2 and y_coord:
         steps.start(f"Folding {gene_1} (this can take a while)")
@@ -297,7 +314,7 @@ def run(in_file, db, out, *, hmax, blast_threshold, max_overlap,
               VARNA=varna, interactive=interactive, FOLD=fold, support_matrix=support_matrix,
               alpha=alpha, beta=beta, normalize=normalize, beam_size=beam_size,
               energy_delta=energy_delta, max_phase1=max_phase1,
-              max_phase2=max_phase2, allow_pseudoknot=allow_pseudoknot, energy_model=energy_model, support=support)
+              max_phase2=max_phase2, allow_pseudoknot=allow_pseudoknot, energy_model=energy_model, support=support, arm_fold=arm_fold)
 
     elif x_coord and length and gene_2 and y_coord:
         steps.start(f"Folding {gene_1} with {gene_2} (this can take a while)")
@@ -306,7 +323,7 @@ def run(in_file, db, out, *, hmax, blast_threshold, max_overlap,
               VARNA=varna, interactive=interactive, FOLD=fold, support_matrix=support_matrix,
               alpha=alpha, beta=beta, normalize=normalize, beam_size=beam_size,
               energy_delta=energy_delta, max_phase1=max_phase1,
-              max_phase2=max_phase2, allow_pseudoknot=allow_pseudoknot, energy_model=energy_model, support=support)
+              max_phase2=max_phase2, allow_pseudoknot=allow_pseudoknot, energy_model=energy_model, support=support, arm_fold=arm_fold)
 
     else:
         log.info("No options specified to generate secondary structure")

@@ -227,7 +227,7 @@ Here is a list of the key flags:
 | Flag | purpose |
 |---|---|
 | -b | second gene | 
-| -r | folding backend: `cplfold` (default) / `vienna` / `unafold` | 
+| -r | folding backend: `cplfold` (default) / `vienna` / `mfold` | 
 | -v | BLAST e-value threshold (default=0.1) | 
 | -m | max overlap (default=4) |
 | -h | max hits per read (default=10) |
@@ -306,21 +306,41 @@ flags (e.g. `--input` for `-i`). Flag precedence is like this: **command line fl
 
 ## Folding backends and CPLfold tuning
 
-Choose the backend with `-r`: `cplfold` (default, finds pseudoknots), `vienna` (ViennaRNA),
-`unafold` (UNAFold). Both **`hyb2`** and **`hyb2 fold`** commands expose the full CPLfold parameter surface:
+Choose the backend with `-r`: `cplfold` (default), `vienna` (RNAfold) or `mfold` (mfold 3.6).
+`vienna` and `mfold` turn the best-supported helices into forced base pairs; `cplfold` gives
+supported base pairs an energy bonus instead.
+
+Chimera support: each chimera's two arms are paired to count supported base pairs, with
+RNAduplex (`--arm-fold duplex`, default) or RNAcofold (`--arm-fold cofold`, the previous method).
+These counts give the CPLfold bonus, the vienna/mfold constraints, Cij and the VARNA colours.
+
+CPLfold's bonus (`--normalize`):
+- `sat` (default): 3.6 × count / (count + q) kcal/mol per base pair, so no pair is worth more
+  than about the strongest base-pair stack. q is the mean count of the L/3 best-supported
+  base pairs of the **whole RNA** (L = RNA length; for two RNAs, the chimeras between them and
+  the shorter length), so the same evidence earns the same bonus in every window and a
+  sparsely covered window falls back towards the energy-only fold. hyb2 fold pairs the arms of
+  all the RNA's chimeras once to get q and saves the counts as
+  `<hyb>.<gene>.whole_support.<duplex|cofold>.txt` for later windows. `sat:Q` sets q by hand.
+- `log`: log(count + 1) (the previous default, alpha 0.5); `raw`: count.
+
+`--alpha` defaults to 1 for `sat`, 0.5 for `log`, 0.03 for `raw`. Other CPLfold options:
+`--beta`, `--beam-size` (200), `--energy-delta`, `--max-phase1`, `--max-phase2`,
+`--allow-pseudoknot true|false` (false; slow on long RNAs), `--energy-model`, `--support`.
 
 ```bash
-hyb2 fold -i test.hyb -d ref.fasta -a MyRNA -x 3900 -l 300 \
-    -r cplfold -p test_MyRNA_3900-4199.basepair_scores.txt \
-    --alpha 0.5 --beta 0.0 --normalize log --beam-size 100
+hyb2 fold -i test.hyb -d ref.fasta -a MyRNA -x 3900 -l 300          # cplfold, saturating bonus
+hyb2 fold -i test.hyb -d ref.fasta -a MyRNA -x 3900 -l 300 -r vienna
 ```
-- `-p <basepair_scores>` turns the experimental bonus **on**; omit it for the no-bonus
-  baseline (the fair A/B control).
-- `--normalize raw|log`, `--alpha`, `--beta`, `--beam-size`, `--energy-delta`,
-  `--max-phase1`, `--max-phase2`, `--allow-pseudoknot true|false`, `--energy-model` - all default from `config.CPL_DEFAULTS`.
+- `--support-matrix <basepair_scores>` reuses a window's support file instead of rebuilding it.
 - `-0 true` launches the interactive VARNA GUI (needs a display); omit for headless SVG output.
 
->Important caveat: **-r unafold and constraints**. The image bundles **OligoArrayAux** (hybrid-ss-min), the freely-redistributable subset of UNAFold (the full UNAFold is licensed and can't be shipped). OligoArrayAux's `hybrid-ss-min` **silently ignores `--force` constraints**, so `-r unafold` folds the fragment **unconstrained**, it doesn't incorporate the experimental base-pair support, and no error is raised. For constraint-guided folding use **`cplfold`** (default) or **`vienna`**, which both honour the constraints.
+`--calc-energy true` (main `hyb2` pipeline) writes each chimera's interaction energy
+(RNAduplex) to column 3; a `.hyb` input is copied to `<name>_dg.hyb`. It also saves the
+whole-RNA support for `-a` (and `-a`/`-b`), so the fold step does not pair those chimeras again.
+
+UNAFold is no longer used: the freely distributable OligoArrayAux build of `hybrid-ss-min`
+ignores forced base pairs, so `-r unafold` folded without the chimera data.
 
 ## Comparing datasets
 
@@ -423,7 +443,7 @@ scripts/generate_sam_composition_baseline.sh   # primary spine oracle
 scripts/generate_coverage_baseline.sh
 scripts/generate_viewpoint_baseline.sh
 scripts/generate_folding_baseline.sh           # needs ViennaRNA + java
-scripts/generate_unafold_baseline.sh           # needs oligoarrayaux
+scripts/generate_unafold_baseline.sh           # legacy ct2b_gk3 fixture (needs oligoarrayaux)
 ```
 
 ## Known limitations

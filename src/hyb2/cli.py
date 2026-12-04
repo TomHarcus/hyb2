@@ -15,6 +15,7 @@ import logging
 from hyb2.tools.config import CPL_DEFAULTS
 from hyb2.mapping.bowtie2_map import MAPPING_DEFAULTS
 from hyb2.tools.config import str2bool
+from hyb2.folding.comrades_fold import normalize_arg
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,7 +56,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-r", "--fold-backend",
         dest="fold_backend",
         default="cplfold",
-        choices=["cplfold", "vienna", "mfold", "unafold", "0", "1"]
+        choices=["cplfold", "vienna", "mfold", "1"],
+        help="folding backend: cplfold (default), vienna, mfold; 1 = vienna (legacy alias)"
     )
     parser.add_argument("-0", "--interactive", dest="interactive", type=str2bool, default=False, metavar="BOOL", help="launch the interactive VARNA GUI (default false)")
     parser.add_argument("--reproducible", action="store_true", help="deterministic run-to-run output (adds bowtie2 --reorder)")
@@ -66,11 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--score-min", dest="score_min", default=MAPPING_DEFAULTS["score_min"], help="bowtie2 --score-min (default %(default)s; legacy L,18,0)")
     parser.add_argument("--bowtie2-args", dest="bowtie2_args", default=None, metavar="'ARGS'", help="extra bowtie2 arguments, quoted, appended to the command")
 
+    parser.add_argument("--arm-fold", dest="arm_fold", choices=["duplex", "cofold"], default="duplex", help="how each chimera's two arms are paired to count supported base pairs: duplex (RNAduplex, default) or cofold (RNAcofold, the previous method)")
     parser.add_argument("--support-matrix", dest="support_matrix", default=None, metavar="BASEPAIR_SCORES.txt", help="reuse a pre-built support matrix instead of rebuilding it")
 
-    parser.add_argument("--alpha", dest="alpha", type=float, default=CPL_DEFAULTS["alpha"], help="cplfold bonus weight")
+    parser.add_argument("--alpha", dest="alpha", type=float, default=CPL_DEFAULTS["alpha"], help="cplfold bonus weight (default: 1 for sat, 0.5 for log, 0.03 for raw)")
     parser.add_argument("--beta", dest="beta", type=float, default=CPL_DEFAULTS["beta"], help="cplfold bonus weight")
-    parser.add_argument("--normalize", dest="normalize", choices=["raw", "log"], default=CPL_DEFAULTS["normalize"], help="cplfold bonus normalization")
+    parser.add_argument("--normalize", dest="normalize", type=normalize_arg, default=CPL_DEFAULTS["normalize"], help="cplfold chimera bonus: sat (default) = 3.6*count/(count+q) kcal/mol with q from the whole RNA; sat:Q sets q; log = log(count+1); raw = count")
     parser.add_argument("--beam-size", dest="beam_size", type=int, default=CPL_DEFAULTS["beam_size"], help="cplfold beam size")
     parser.add_argument("--energy-delta", dest="energy_delta", type=float, default=CPL_DEFAULTS["energy_delta"], help="cplfold energy delta")
     parser.add_argument("--max-phase1", dest="max_phase1", type=int, default=CPL_DEFAULTS["max_phase1"], help="cplfold max phase 1")
@@ -127,7 +130,8 @@ def main(argv: list[str] | None = None) -> int:
              support=args.support,
              adapter=None if str(args.adapter).lower() in ("none", "") else args.adapter,
              min_length=args.min_length, seed_length=args.seed_length,
-             score_min=args.score_min, bowtie2_args=args.bowtie2_args)
+             score_min=args.score_min, bowtie2_args=args.bowtie2_args,
+             calc_energy=args.calc_energy, arm_fold=args.arm_fold)
 
     return 0
 

@@ -123,27 +123,6 @@ def unafold_fixtures_dir() -> Path:
 
 
 @pytest.fixture
-def unafold_env(monkeypatch) -> str:
-    """Skip unless hybrid-ss-min AND hybrid-min (oligoarrayaux) are runnable.
-    Prepends the hyb2 conda env's bin to PATH so the port's subprocesses find
-    them when the env isn't activated (UNAFOLDDAT is set by the port itself from
-    config.UNAFOLD_DIR). Returns the bin dir."""
-    import os
-
-    bindir = None
-    if shutil.which("hybrid-ss-min") and shutil.which("hybrid-min"):
-        bindir = Path(shutil.which("hybrid-ss-min")).parent
-    else:
-        cand = Path.home() / Path(os.environ["CONDA_PREFIX"]) / "bin"
-        if (cand / "hybrid-ss-min").exists() and (cand / "hybrid-min").exists():
-            monkeypatch.setenv("PATH", str(cand) + os.pathsep + os.environ.get("PATH", ""))
-            bindir = cand
-    if bindir is None:
-        pytest.skip("hybrid-ss-min/hybrid-min (oligoarrayaux) not found")
-    return str(bindir)
-
-
-@pytest.fixture
 def varna_jar() -> str:
     """Path to the VARNA jar, for tests that actually render (plot_VARNA).
     Skips if java or the jar is missing."""

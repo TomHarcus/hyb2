@@ -35,7 +35,7 @@ def run(in_constraints, in_fasta, *, output_id=None, shuffling=False, fold="vien
             fold = "cplfold"
 
     # input fold mapping to preserve legacy inputs: 0 and 1
-    fold = {1: "vienna", "1": "vienna", 0: "unafold", "0": "unafold"}.get(fold, fold)
+    fold = {1: "vienna", "1": "vienna"}.get(fold, fold)
 
     shuffled_constraints = f"{in_constraints}.shuf"
     current_constraints = f"{in_fasta}.aux"
@@ -84,8 +84,6 @@ def run(in_constraints, in_fasta, *, output_id=None, shuffling=False, fold="vien
 
         if fold == "vienna":
             _fold_vienna_constrained(in_fasta, current_constraints, ct_output, vienna_bin)
-        elif fold == "unafold":
-            _fold_unafold(in_fasta, ct_output, vienna_output=None)
         elif fold == "mfold":
             _fold_mfold(in_fasta, current_constraints, ct_output, vienna_output=None)
         else:
@@ -121,8 +119,6 @@ def run(in_constraints, in_fasta, *, output_id=None, shuffling=False, fold="vien
 
     if fold == "vienna":
         _fold_vienna_constrained(in_fasta, current_constraints, ct_output, vienna_bin, vienna_output=vienna_output)
-    elif fold == "unafold":
-        _fold_unafold(in_fasta, ct_output, vienna_output=vienna_output)
     elif fold == "mfold":
         _fold_mfold(in_fasta, current_constraints, ct_output, vienna_output=vienna_output)
     else:
@@ -188,6 +184,9 @@ def _fold_cplfold(in_fasta, basepair_scores, begin, end, ct_output, vienna_outpu
         if n != end - begin + 1:
             raise ValueError("wrong format")
 
+    if alpha is None:
+        alpha = default_alpha(normalize)
+
     matrix = support_matrix(support, n, begin, end, normalize,
                             basepair_scores=basepair_scores, support_hyb=support_hyb)
 
@@ -249,7 +248,11 @@ def support_matrix(support, n, begin, end, normalize, basepair_scores=None, supp
                the outer product of two normal curves centred on its arms, peak-normalised,
                sd = mean arm length / 6.
     Chimeras are counted once each (read counts are not used), as in the cofold method.
-    normalize: "log" -> log(x + 1), "raw" -> x.
+    normalize: "sat:Q" -> SAT_CAP * x / (x + Q), a bonus that saturates at SAT_CAP kcal/mol
+               (about the strongest Turner stack); Q is the count at which a pair gets
+               half the cap, set by hyb2 fold to the mean count of the L/3 best-supported
+               pairs of the whole RNA (whole_rna_support). Default; use with alpha = 1.
+               "log" -> log(x + 1) (the previous default, alpha 0.5), "raw" -> x.
     Returns None when there is no data to use.
     """
     import numpy as np
@@ -308,13 +311,43 @@ def support_matrix(support, n, begin, end, normalize, basepair_scores=None, supp
     else:
         raise ValueError(f"unknown support method: {support}")
 
-    return np.log1p(raw) if normalize == "log" else raw
+    if normalize == "log":
+        return np.log1p(raw)
+    if normalize == "sat":
+        raise ValueError("normalize 'sat' needs its scale: give sat:Q, or fold through hyb2 fold, "
+                         "which sets Q from the whole RNA")
+    if str(normalize).startswith("sat:"):
+        q = float(normalize.split(":", 1)[1])
+        return SAT_CAP * raw / (raw + q)
+    return raw
+
+
+SAT_CAP = 3.6
+
+
+def default_alpha(normalize):
+    """Default CPLfold bonus weight for a normalize setting (config.ALPHA_DEFAULTS)."""
+    kind = "sat" if str(normalize).startswith("sat") else normalize
+    return config.ALPHA_DEFAULTS[kind]
+
+
+def normalize_arg(value):
+    """argparse type for --normalize: sat (scale from the whole RNA), sat:Q (Q > 0), log or raw."""
+    if value in ("raw", "log", "sat"):
+        return value
+    if value.startswith("sat:"):
+        try:
+            if float(value[4:]) > 0:
+                return value
+        except ValueError:
+            pass
+    raise argparse.ArgumentTypeError("expected sat, sat:Q with Q > 0, log or raw")
 
 
 def _fold_mfold(in_fasta, constraints_file, ct_output, vienna_output):
     """Fold with mfold 3.6 using UNAFold-style constraints (F i j k / P i j k).
 
-    Replaces hybrid-ss-min, whose bioconda build (OligoArrayAux) ignores F constraints.
+    Replaced UNAFold's hybrid-ss-min, whose bioconda build (OligoArrayAux) ignores F constraints.
     mfold is run in a scratch folder: it needs its energy tables in the working folder,
     deletes them afterwards, and writes many side files. When the constraints cannot
     all be satisfied mfold writes no structure; ct_output is then removed so the
@@ -351,25 +384,6 @@ def _fold_mfold(in_fasta, constraints_file, ct_output, vienna_output):
     if vienna_output is not None:
         Path(vienna_output).write_text(ct2b_gk3(Path(ct_output).read_text(), hybrid_ss_min=True))
 
-
-def _fold_unafold(in_fasta, ct_output, vienna_output):
-
-    # call unafold
-    subprocess.run(
-        ["hybrid-ss-min", "-c", in_fasta],
-        capture_output=True, text=True, check=True,
-        env={**os.environ, "UNAFOLDDAT": str(config.UNAFOLD_DIR)}
-    )
-
-    result = f"{in_fasta}.ct"
-    if result != ct_output:
-        shutil.move(result, ct_output)   
-
-    if vienna_output is not None:
-        Path(vienna_output).write_text(ct2b_gk3(Path(ct_output).read_text(),
-                                                hybrid_ss_min=True))
-
-    
 
 def _dot_to_bpmap(dot):
     """Dot-bracket -> {position: partner} pseudoknot aware pair map. Crossing pairs
@@ -421,13 +435,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-i", dest="in_fasta", required=True, metavar="INPUT.FASTA", help="Input FASTA (required)")
     p.add_argument("-o", dest="output_id", default=None, help="output file name")
     p.add_argument("-s", dest="shuffling", help="shuffle constraints")
-    p.add_argument("-r", dest="fold", default="vienna", choices=["vienna", "mfold", "unafold", "cplfold", "1", "0"], help="folding backend: (1=vienna, 0=unafold are legacy aliases)")
+    p.add_argument("-r", dest="fold", default="vienna", choices=["vienna", "mfold", "cplfold", "1"], help="folding backend: cplfold, vienna or mfold (1 = vienna, legacy alias)")
     p.add_argument("-p", dest="basepair_scores", default=None, metavar="BASEPAIR_SCORES.TXT", help="cplfold support matrix (i j count); required for -r cplfold")
     p.add_argument("-b", dest="begin", type=int, default=None, help="cplfold window start (required for -r cplfold)")
     p.add_argument("-e", dest="end", type=int, default=None, help="cplfold window end (required for -r cplfold)")
-    p.add_argument("--alpha", dest="alpha", type=float, default=config.CPL_DEFAULTS["alpha"], help="cplfold bonus weight")
+    p.add_argument("--alpha", dest="alpha", type=float, default=config.CPL_DEFAULTS["alpha"], help="cplfold bonus weight (default: 1 for sat, 0.5 for log, 0.03 for raw)")
     p.add_argument("--beta", dest="beta", type=float, default=config.CPL_DEFAULTS["beta"], help="cplfold bonus weight")
-    p.add_argument("--normalize", dest="normalize", choices=["raw", "log"], default=config.CPL_DEFAULTS["normalize"], help="cplfold bonus normalization")
+    p.add_argument("--normalize", dest="normalize", type=normalize_arg, default=config.CPL_DEFAULTS["normalize"], help="cplfold chimera bonus: sat:Q = 3.6*count/(count+Q) kcal/mol (sat alone needs hyb2 fold, which sets Q from the whole RNA), log = log(count+1), raw = count")
     p.add_argument("--beam-size", dest="beam_size", type=int, default=config.CPL_DEFAULTS["beam_size"], help="cplfold beam size")
     p.add_argument("--energy-delta", dest="energy_delta", type=float, default=config.CPL_DEFAULTS["energy_delta"], help="cplfold energy delta")
     p.add_argument("--max-phase1", dest="max_phase1", type=int, default=config.CPL_DEFAULTS["max_phase1"], help="cplfold max phase 1")

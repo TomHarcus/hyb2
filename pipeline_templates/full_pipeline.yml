@@ -22,7 +22,7 @@ length:           300                # -l
 # varna_jar:       /path/VARNAcmd.jar   # -j  (auto-resolved by default)
 # calc_energy     false                  # -e (reserved: per-chimera dG, not ported)
 
-fold_backend:     cplfold            # -r  cplfold | vienna | unafold
+fold_backend:     cplfold            # -r  cplfold | vienna | mfold
 # interactive:     true              # -0  launch VARNA GUI (needs a display)
 
 # reproducible: true                 # deterministic run-to-run output (adds bowtie2 --reorder)

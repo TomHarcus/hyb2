@@ -1,7 +1,7 @@
 """ Port of comradesMakeConstraints_2
 
-Folds each chimeric read pairs arm sequences with RNAcofold, tallies basepair frequencies across 
-all chimeras in a given reference window, and outputs the top-N most frequent basepairs as folding 
+Pairs each chimeric read's two arm sequences (RNAduplex by default, or RNAcofold; see
+arm_fold), tallies basepair frequencies across all chimeras in a given reference window, and outputs the top-N most frequent basepairs as folding 
 constraints for that region
 
 legacy=True reproduces the legacy scripts exactly (used by the parity tests). The default
@@ -18,6 +18,7 @@ from hyb2.folding.hyb2fasta_bits_allRNAs import hyb2fasta_bits_allRNAs
 from hyb2.folding.ct2bps_2 import ct2bps_2
 from hyb2.common.histogram import histogram
 from hyb2.folding.bp2hyb import bp2hyb
+from hyb2.folding.arm_fold import ARM_FOLD_DEFAULT, count_lines, run_duplex
 from hyb2.folding.hyb2constraints import hyb2constraints
 from hyb2.tools import config
 from hyb2.tools.ui import spinner
@@ -30,7 +31,8 @@ TRIM_FRACTION = 0.05
 
 
 def run(in_hyb, ref_fasta, begin, end, *, num_constraints=75, fold="vienna",
-        vienna_bin=None, support_matrix=None, legacy=False, trim_fraction=TRIM_FRACTION):
+        vienna_bin=None, support_matrix=None, legacy=False, trim_fraction=TRIM_FRACTION,
+        arm_fold=ARM_FOLD_DEFAULT):
 
     if legacy:
         trim_fraction = 0.0
@@ -70,19 +72,23 @@ def run(in_hyb, ref_fasta, begin, end, *, num_constraints=75, fold="vienna",
                 o1.write(bit1_rec)
                 o2.write(bit2_rec)
 
-        with spinner("building support matrix "):
-            # mfold folds single strands only, so the chimera arms are cofolded with RNAcofold
-            if fold in ("vienna", "cplfold", "mfold"):
-                _fold_vienna(bit1, bit2, ct, vienna_bin)
+        if fold not in ("vienna", "cplfold", "mfold"):
+            raise ValueError(f"unknown folder: {fold}")
 
-            elif fold == "unafold":
-                _fold_unafold(bit1, bit2, ct)
-        
+        with spinner("building support matrix "):
+            # the chimera arms are paired by RNAduplex (default) or RNAcofold (see arm_fold);
+            # the legacy scripts used RNAcofold
+            if arm_fold == "cofold" or legacy:
+                _fold_vienna(bit1, bit2, ct, vienna_bin)
+                with open(ct) as fin:
+                    scores = histogram(ct2bps_2(fin.read(), legacy=legacy))
+            elif arm_fold == "duplex":
+                with open(bit1) as f1, open(bit2) as f2:
+                    l1, l2 = f1.read().splitlines(keepends=True), f2.read().splitlines(keepends=True)
+                bits = [(l1[i] + l1[i + 1], l2[i] + l2[i + 1]) for i in range(0, len(l1) - 1, 2)]
+                scores = count_lines(p for _, p in run_duplex(bits, vienna_bin))
             else:
-                raise ValueError(f"unknown folder: {fold}")
-    
-        with open(ct) as fin:
-            scores = histogram(ct2bps_2(fin.read(), legacy=legacy))
+                raise ValueError(f"unknown arm fold method: {arm_fold}")
 
         with open(bp_scores, "w") as fout:
             fout.writelines(scores)
@@ -178,18 +184,6 @@ def _fold_vienna(bit1, bit2, ct, vienna_bin, workers=None):
     with open(ct, "w") as fout:
         fout.write(ctdata)
 
-def _fold_unafold(bit1, bit2, ct):
-
-    # run unafold
-    subprocess.run(["hybrid-min", bit1, bit2],
-                   capture_output=True, text=True, check=True,
-                   env={**os.environ, "UNAFOLDDAT": str(config.UNAFOLD_DIR)})
-
-    result = f"{bit1}-{bit2}.ct"
-
-    if result != ct:
-        shutil.move(result, ct)
-
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="comrades-make-constraints",
@@ -204,6 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-e", dest="end", required=True, type=int, help="end coordinate")
     p.add_argument("-n", dest="num_constraints", type=int, default=75, help="number of folding constraints (default=75)")
     p.add_argument("-r", dest="fold", type=str, default="vienna", help="folder to be used")
+    p.add_argument("--arm-fold", dest="arm_fold", choices=["duplex", "cofold"], default="duplex", help="how each chimera's two arms are paired to count supported base pairs: duplex (RNAduplex, default) or cofold (RNAcofold, the previous method)")
 
     return p
 
@@ -215,7 +210,8 @@ def main(argv: list[str] | None = None) -> int:
         begin=args.begin,
         end=args.end,
         num_constraints=args.num_constraints,
-        fold=args.fold
+        fold=args.fold,
+        arm_fold=args.arm_fold
     )
 
     return 0

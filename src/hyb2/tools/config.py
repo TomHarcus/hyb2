@@ -36,12 +36,14 @@ def str2bool(v):
 VARNA_JAR = os.environ.get("HYB2_VARNA_JAR") or str(REPO_ROOT / "VARNA" / "build" / "jar" / "VARNAcmd.jar") 
 
 CPLFOLD_DIR = os.environ.get("HYB2_CPLFOLD_DIR") or str(REPO_ROOT / "CPLfold") # path to cplfold
-# without pseudoknots hyb2 skips CPLfold's slow suboptimal-structure step (minutes -> seconds)
-CPL_DEFAULTS = {"alpha": 0.5, "beta": 0.0, "normalize": "log", "beam_size": 200, "energy_delta": 5.0, "max_phase1": 10, "max_phase2": 5, "allow_pseudoknot": False, "energy_model": "DP09", "support": "cofold"}
+# without pseudoknots hyb2 skips CPLfold's slow suboptimal-structure step (minutes -> seconds).
+# normalize "sat": saturating chimera bonus scaled by the whole RNA (see folding/whole_rna_support);
+# alpha None = the default for the chosen normalize (ALPHA_DEFAULTS).
+ALPHA_DEFAULTS = {"sat": 1.0, "log": 0.5, "raw": 0.03}
+CPL_DEFAULTS = {"alpha": None, "beta": 0.0, "normalize": "sat", "beam_size": 200, "energy_delta": 5.0, "max_phase1": 10, "max_phase2": 5, "allow_pseudoknot": False, "energy_model": "DP09", "support": "cofold"}
 
-UNAFOLD_DIR = Path(sys.prefix)/"share/oligoarrayaux" # path to unafold
 
-# mfold 3.6 (bioconda "mfold"): replaces hybrid-ss-min for constrained folding.
+# mfold 3.6 (bioconda "mfold"): constrained folding (replaced UNAFold's hybrid-ss-min).
 # HYB2_MFOLD can point at the mfold script if it is not on PATH (e.g. a separate conda env).
 import shutil as _shutil
 MFOLD_BIN = os.environ.get("HYB2_MFOLD") or _shutil.which("mfold") or "mfold"

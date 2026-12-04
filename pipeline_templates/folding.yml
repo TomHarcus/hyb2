@@ -15,7 +15,7 @@ x_start:          3900               # -x  fold/zoom region start
 length:           300                # -l
 # varna_jar:       /path/VARNAcmd.jar   # -j  (auto-resolved by default)
 
-fold_backend:     cplfold            # -r  cplfold | vienna | unafold
+fold_backend:     cplfold            # -r  cplfold | vienna | mfold
 # interactive:     true              # -0  launch VARNA GUI (needs a display)
 
 # support_matrix:                    # reuse a pre-built support matrix instead of rebuilding it by providing path to file (the .basepair_scores.txt file)

@@ -19,12 +19,21 @@ def run(in_hyb, GENE_1, GENE_2, FASTA_1, x_coord, y_coord, length, VARNA, intera
         normalize=CPL_DEFAULTS["normalize"], beam_size=CPL_DEFAULTS["beam_size"],
         energy_delta=CPL_DEFAULTS["energy_delta"], max_phase1=CPL_DEFAULTS["max_phase1"], 
         max_phase2=CPL_DEFAULTS["max_phase2"], allow_pseudoknot=CPL_DEFAULTS["allow_pseudoknot"],
-        energy_model=CPL_DEFAULTS["energy_model"], support=CPL_DEFAULTS["support"]):
+        energy_model=CPL_DEFAULTS["energy_model"], support=CPL_DEFAULTS["support"], arm_fold="duplex"):
 
     if FOLD is None:
         FOLD = "cplfold"
 
-    fold = {1: "vienna", "1": "vienna", 0: "unafold", "0": "unafold"}.get(FOLD, FOLD)
+    fold = {1: "vienna", "1": "vienna"}.get(FOLD, FOLD)
+    if fold not in ("cplfold", "vienna", "mfold"):
+        raise ValueError(f"unknown folding backend: {FOLD} (expected cplfold, vienna or mfold)")
+
+    if fold == "cplfold" and normalize == "sat":
+        # scale the saturating chimera bonus by the whole RNA (pairs the arms of all its
+        # chimeras once; the counts are saved next to the .hyb file and reused)
+        from hyb2.folding.whole_rna_support import whole_rna_q
+        q = whole_rna_q(in_hyb, FASTA_1, GENE_1, GENE_2, arm_fold=arm_fold, vienna_bin=vienna_bin)
+        normalize = f"sat:{q:.6g}"
 
     if VARNA is None:
         VARNA = VARNA_JAR
@@ -63,7 +72,7 @@ def run(in_hyb, GENE_1, GENE_2, FASTA_1, x_coord, y_coord, length, VARNA, intera
 
         _transform(in_hyb, out_file, GENE_1, x_coord, X1, X2, GENE_2=None, y_coord=None, Y1=None, Y2=None, length=None)
         _fasta_extraction(fasta_1, GENE_1, X1, length, out_fasta)
-        _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support)
+        _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support, arm_fold)
         _postfold(in_hyb, out_file, out_fasta, span, x_coord, y_coord, length,
               VARNA, interactive)
 
@@ -80,7 +89,7 @@ def run(in_hyb, GENE_1, GENE_2, FASTA_1, x_coord, y_coord, length, VARNA, intera
 
         _transform_two_region(in_hyb, out_file, GENE_1, x_coord, y_coord, X1, X2, Y1, Y2, length, homodimer=False)
         _fasta_extraction_two_region(fasta_1, GENE_1, X1, Y1, length, out_fasta, GENE_2=None)
-        _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support)
+        _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support, arm_fold)
         _postfold(in_hyb, out_file, out_fasta, span, x_coord, y_coord, length,
                   VARNA, interactive)
 
@@ -96,7 +105,7 @@ def run(in_hyb, GENE_1, GENE_2, FASTA_1, x_coord, y_coord, length, VARNA, intera
 
         _transform_two_region(in_hyb, out_file, GENE_1, x_coord, y_coord, X1, X2, Y1, Y2, length, homodimer=True)
         _fasta_extraction_two_region(fasta_1, GENE_1, X1, Y1, length, out_fasta, GENE_2=None)
-        _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support)
+        _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support, arm_fold)
         _postfold(in_hyb, out_file, out_fasta, span, x_coord, y_coord, length,
                     VARNA, interactive)
 
@@ -112,7 +121,7 @@ def run(in_hyb, GENE_1, GENE_2, FASTA_1, x_coord, y_coord, length, VARNA, intera
 
         _transform(in_hyb, out_file, GENE_1, x_coord, X1, X2, GENE_2, y_coord, Y1, Y2, length)
         _fasta_extraction_two_region(fasta_1, GENE_1, X1, Y1, length, out_fasta, GENE_2)
-        _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support)
+        _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support, arm_fold)
         _postfold(in_hyb, out_file, out_fasta, span, x_coord, y_coord, length,
                     VARNA, interactive)
 
@@ -317,12 +326,13 @@ def _fasta_extraction_two_region(fasta, GENE_1, X1, Y1, length, out_fasta, GENE_
     with open(out_fasta, "w") as f:
         f.write(f"{name}\n{seqX}{padding}{seqY}\n")
 
-def _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support):
+def _fold(out_file, out_fasta, span, fold, vienna_bin, support_matrix, alpha, beta, normalize, beam_size, energy_delta, max_phase1, max_phase2, allow_pseudoknot, energy_model, support, arm_fold="duplex"):
     
     from hyb2.folding import comrades_fold
 
     comrades_make_constraints.run(out_file, out_fasta, 1, span,
-                                  fold=fold, vienna_bin=vienna_bin, support_matrix=support_matrix)
+                                  fold=fold, vienna_bin=vienna_bin, support_matrix=support_matrix,
+                                  arm_fold=arm_fold)
     
     if fold == "cplfold":
         bp_scores = out_file.replace(".hyb", ".basepair_scores.txt")
@@ -416,6 +426,8 @@ def _postfold(in_hyb, out_file, out_fasta, span, x_coord, y_coord, length, VARNA
 
 from hyb2.tools.config import str2bool
 
+from hyb2.folding.comrades_fold import normalize_arg
+
 def build_parser() -> argparse.ArgumentParser:
     # getopts "i:a:b:d:x:y:l:j:0:r:" in the legacy bin/hyb2_fold
     p = argparse.ArgumentParser(
@@ -436,11 +448,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-l", "--length", dest="length", type=int, required=True, help="fragment length")
     p.add_argument("-j", "--varna-jar", dest="varna_jar", default=None, metavar="VARNA.JAR", help="path to the VARNA jar (default: config.VARNA_JAR)")
     p.add_argument("-0", "--interactive", dest="interactive", type=str2bool, default=False, metavar="BOOL", help="launch the interactive VARNA GUI (default false)")
+    p.add_argument("--arm-fold", dest="arm_fold", choices=["duplex", "cofold"], default="duplex", help="how each chimera's two arms are paired to count supported base pairs: duplex (RNAduplex, default) or cofold (RNAcofold, the previous method)")
     p.add_argument("--support-matrix", dest="support_matrix", default=None, metavar="BASEPAIR_SCORES.txt", help="reuse a pre-built support matrix instead of rebuilding it")
-    p.add_argument("-r", "--fold-backend", dest="fold_backend", default="cplfold", choices=["vienna", "mfold", "unafold", "cplfold", "1", "0"], help="folding backend: cplfold (default), vienna, mfold; unafold = hybrid-ss-min, which ignores forced pairs in the OligoArrayAux build (1=vienna, 0=unafold are legacy aliases)")
-    p.add_argument("--alpha", dest="alpha", type=float, default=CPL_DEFAULTS["alpha"], help="cplfold bonus weight")
+    p.add_argument("-r", "--fold-backend", dest="fold_backend", default="cplfold", choices=["cplfold", "vienna", "mfold", "1"], help="folding backend: cplfold (default), vienna (RNAfold with chimera constraints), mfold (mfold 3.6 with chimera constraints); 1 = vienna (legacy alias)")
+    p.add_argument("--alpha", dest="alpha", type=float, default=CPL_DEFAULTS["alpha"], help="cplfold bonus weight (default: 1 for sat, 0.5 for log, 0.03 for raw)")
     p.add_argument("--beta", dest="beta", type=float, default=CPL_DEFAULTS["beta"], help="cplfold bonus weight")
-    p.add_argument("--normalize", dest="normalize", choices=["raw", "log"], default=CPL_DEFAULTS["normalize"], help="cplfold bonus normalization")
+    p.add_argument("--normalize", dest="normalize", type=normalize_arg, default=CPL_DEFAULTS["normalize"], help="cplfold chimera bonus: sat (default) = 3.6*count/(count+q) kcal/mol with q from the whole RNA; sat:Q sets q; log = log(count+1); raw = count")
     p.add_argument("--beam-size", dest="beam_size", type=int, default=CPL_DEFAULTS["beam_size"], help="cplfold beam size")
     p.add_argument("--energy-delta", dest="energy_delta", type=float, default=CPL_DEFAULTS["energy_delta"], help="cplfold energy delta")
     p.add_argument("--max-phase1", dest="max_phase1", type=int, default=CPL_DEFAULTS["max_phase1"], help="cplfold max phase 1")
@@ -480,7 +493,8 @@ def main(argv: list[str] | None = None) -> int:
         max_phase2=args.max_phase2,
         allow_pseudoknot=args.allow_pseudoknot,
         energy_model=args.energy_model,
-        support=args.support
+        support=args.support,
+        arm_fold=args.arm_fold
     )
 
     return 0

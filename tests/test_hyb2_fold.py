@@ -46,8 +46,9 @@ def test_mode1_end_to_end(folding_fixtures_dir, tier2_fixtures_dir, vienna_bin,
     monkeypatch.chdir(tmp_path)
     (tmp_path / "hf.hyb").write_text((tier2_fixtures_dir / "test.ua.hyb").read_text())
 
+    # snapshots were made with RNAcofold support (the default is now RNAduplex)
     run("hf.hyb", GENE, None, str(REF), X, None, L, varna_jar, False, 1,
-        vienna_bin=vienna_bin)
+        vienna_bin=vienna_bin, arm_fold="cofold")
 
     g = folding_fixtures_dir
     # transform + fragment: parity vs legacy awk (proves run() wires the right helpers)
