@@ -62,7 +62,12 @@ def plot_VARNA(in_file, score, VARNA=None, *, x_coord, y_coord, length, interact
 
     colorstyle = f"0.00:#FFFFFF,{sm*0.2:g}:#4747FF,{sm*0.55:g}:#1CFF47,{sm*0.65:g}:#FFFF47,{sm*0.9:g}:#FF4747,{sm}:#B64747"
 
-    java = ["java", f"-Djava.io.tmpdir={tempfile.gettempdir()}", "-XX:+PerfDisableSharedMem", "-jar", VARNA]
+    java_opts = [f"-Djava.io.tmpdir={tempfile.gettempdir()}", "-XX:+PerfDisableSharedMem"]
+    # Calls that only write a file run headless: Java then draws without contacting the
+    # display, which would fail or hang on servers without one and in sandboxed shells.
+    # Only the interactive window (java_gui) needs the display.
+    java = ["java", "-Djava.awt.headless=true"] + java_opts + ["-jar", VARNA]
+    java_gui = ["java"] + java_opts + ["-jar", VARNA]
     style = [
         "-bpStyle", "simple",
         "-colorMap", colorscores,
@@ -82,7 +87,7 @@ def plot_VARNA(in_file, score, VARNA=None, *, x_coord, y_coord, length, interact
         subprocess.run(varna_cmd + ["-o", VARNA_OUTPUT], check=True, **out)
         if interactive:
             # radiate: the only layout where dragging a base swings its whole stem
-            subprocess.run(java + ["-i", in_file] + style + ["-algorithm", "radiate"], **out)
+            subprocess.run(java_gui + ["-i", in_file] + style + ["-algorithm", "radiate"], **out)
             log.info("Modify base numbers: svg_mod_coord -i <svg> -x start_coord -y 2nd_strand_coord(only if it exists) -l length_of_fragment")
             return None
         with spinner("rendering structure (VARNA) ") if quiet else contextlib.nullcontext():
@@ -148,7 +153,7 @@ def plot_VARNA(in_file, score, VARNA=None, *, x_coord, y_coord, length, interact
     if interactive:
         gui_session, gui_layout = session("radiate", VARNA_OUTPUT[:-len(".VARNA")] + ".radiate.VARNA")
         log.info(f"VARNA session files: {VARNA_OUTPUT} (naview), {gui_session} (radiate)")
-        subprocess.run(java + ["-i", gui_session] + style + gui_layout, **out)
+        subprocess.run(java_gui + ["-i", gui_session] + style + gui_layout, **out)
         return None
 
     with spinner("rendering structure (VARNA) ") if quiet else contextlib.nullcontext():
