@@ -156,6 +156,17 @@ def _check_gene(gene, db, current_text, reformatted):
     )
 
 
+def chimeras_with_gene(hyb_path, gene):
+    """Number of chimeras in a .hyb file with at least one arm on `gene`."""
+    n = 0
+    with open(hyb_path) as f:
+        for line in f:
+            c = line.split("\t", 10)
+            if len(c) > 9 and gene in (c[3], c[9]):
+                n += 1
+    return n
+
+
 def run(in_file, db, out, *, hmax, blast_threshold, max_overlap,
         gene_1, gene_2, limit, x_coord, y_coord, length, varna, fold,
         interactive=False, reproducible=False, support_matrix=None, alpha=CPL_DEFAULTS["alpha"], beta=CPL_DEFAULTS["beta"],
@@ -251,6 +262,13 @@ def run(in_file, db, out, *, hmax, blast_threshold, max_overlap,
 
     if not gene_1:
         log.info("generated hyb file only")
+        return
+
+    n_gene = chimeras_with_gene(hyb_path, gene_1)
+    if n_gene == 0:
+        log.warning(f"no chimeras with {gene_1} were found in {hyb_path}: contact maps, viewpoint "
+                    "graph and folding are skipped. Check that reads map to it (e.g. the adapter "
+                    "and the reference) and that -a matches its name in the reference.")
         return
 
     if gene_1:

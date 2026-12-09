@@ -44,6 +44,9 @@ def plot_viewpoint(in_hyb, db_1, gene_1, gene_2):
         blast_rows = hyb2blast(f).splitlines()
 
     ref = next((l for l in blast_rows if re.search(gene_1, l)), "")
+    if not ref:
+        log.warning(f"no chimeras with {gene_1} in {in_hyb}: viewpoint graph skipped")
+        return None
     Path(f"{gene_1}_ref.blast").write_text(ref + "\n")
 
 
@@ -54,6 +57,10 @@ def plot_viewpoint(in_hyb, db_1, gene_1, gene_2):
             columns = line.split("\t")
             if re.search(gene_1, columns[3]) and re.search(gene_1, columns[9]):
                 filtered.append(line)
+
+    if not filtered:
+        log.warning(f"no {gene_1}-{gene_1} chimeras in {in_hyb}: viewpoint graph skipped")
+        return None
 
     out_blast = f"{stem}_{gene_1}.blast"
     Path(out_blast).write_text(hyb2blast(filtered))

@@ -30,6 +30,14 @@ MAPPING_DEFAULTS = {
 # read IDs as written by make_comp_fasta: <nr>_<count> or <nr>-<barcodes>_<count>
 _COLLAPSED_ID = re.compile(r"\d+(-\d+)?_\d+")
 
+def untab_read_names(lines):
+    """FASTA lines with tabs in read names replaced by spaces. Some instruments (e.g.
+    Nanopore basecallers) put tab-separated tags in read names, and the collapsing step
+    splits records on tabs, so a tag would be taken as the sequence."""
+    for line in lines:
+        yield line.replace("\t", " ") if line.startswith(">") else line
+
+
 def bowtie2_map(in_file, db, out, reproducible=False, adapter=MAPPING_DEFAULTS["adapter"],
                 min_length=MAPPING_DEFAULTS["min_length"], seed_length=MAPPING_DEFAULTS["seed_length"],
                 score_min=MAPPING_DEFAULTS["score_min"], bowtie2_args=None):
@@ -61,9 +69,7 @@ def bowtie2_map(in_file, db, out, reproducible=False, adapter=MAPPING_DEFAULTS["
         else:
             reads = f"{out}_comp.fasta"
             with opener(in_file, "rt") as fin, open(reads, "w") as fout:
-                # tabs in read names would be read as the sequence column when collapsing
-                names_untabbed = (l.replace("\t", " ") if l.startswith(">") else l for l in fin)
-                fout.writelines(make_comp_fasta(fasta_to_tab_lines(names_untabbed)))
+                fout.writelines(make_comp_fasta(fasta_to_tab_lines(untab_read_names(fin))))
 
         _bowtie2(db, out, reads, reproducible=reproducible, **bt2)
 
